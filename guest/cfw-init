@@ -1,0 +1,63 @@
+#!/bin/sh
+# Emulator-only PID 1 for the TrimUICFW Debian root filesystem.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/pts /dev/shm /mnt/UDISK /opt/trimui-stock
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -o ro /dev/vdb /opt/trimui-stock || exit 1
+mount /dev/vdc /mnt/UDISK || exit 1
+B=/opt/trimui-stock/bin
+echo "TrimUICFW emulator - $(cat /etc/debian_version)"
+echo 0 > /sys/class/graphics/fb0/blank
+# Shell and poweroff remain available if the dashboard fails to start.
+(
+  while :; do
+    "$B/setsid" /bin/sh -i </dev/hvc1 >/dev/hvc1 2>&1
+    sleep 1
+  done
+) </dev/null &
+shutdown() {
+  cd /
+  kill "$ui" 2>/dev/null
+  # SDL can catch TERM without exiting. Bound the shutdown grace period.
+  sleep 1
+  kill -KILL "$ui" 2>/dev/null
+  wait "$ui" 2>/dev/null
+  sync
+  umount /mnt/UDISK || mount -o remount,ro /mnt/UDISK
+  /usr/bin/busybox poweroff -f
+}
+trap shutdown INT TERM USR1 USR2
+mkdir -p /tmp/trimui_inputd /mnt/UDISK/logs
+"$B/smartpro-uart" &
+i=0
+while [ ! -c /dev/ttyS3 ] && [ "$i" -lt 60 ]; do sleep 0.1; i=$((i+1)); done
+"$B/trimui_inputd" >/tmp/inputd.log 2>&1 &
+i=0
+while [ "$i" -lt 80 ]; do
+  for dev in /sys/class/input/event*/device/name; do
+    [ "$(cat "$dev")" = "TRIMUI Player1" ] || continue
+    event=${dev%/device/name}
+    event=/dev/input/${event##*/}
+    echo "TRIMUI Player1 on $event"
+    if [ "$event" != /dev/input/event3 ]; then
+      touch /dev/input/event3
+      mount --bind "$event" /dev/input/event3
+    fi
+    break 2
+  done
+  sleep 0.1
+  i=$((i+1))
+done
+# Select the dashboard's own direct framebuffer fallback, bypassing PowerVR.
+export SDL_VIDEODRIVER=mali SDL_AUDIODRIVER=dummy TRIMUI_APPS_DIR=/mnt/UDISK/Apps
+cd /mnt/UDISK
+"$B/trimui-shell" &
+ui=$!
+wait "$ui"
+echo "Dashboard exited ($?). Shell remains available."
+while :; do sleep 1; done

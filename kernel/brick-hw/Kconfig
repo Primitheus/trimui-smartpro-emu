@@ -1,0 +1,7 @@
+config BRICK_HW
+	bool "TrimUI Smart Pro hardware personality (QEMU emulator)"
+	depends on INPUT && POWER_SUPPLY
+	help
+	  Emulates TrimUI Smart Pro specific hardware interfaces (UART controller state,
+	  PMIC power key, battery, LED/motor sysfs, /dev/disp) so the
+	  stock firmware userspace runs under QEMU.

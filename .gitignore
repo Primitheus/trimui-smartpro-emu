@@ -1,0 +1,10 @@
+# downloaded / generated - recreated by ./smartpro setup, fetch, sd
+/firmware/
+/cfw/
+/out/
+/build/
+/refs/
+*.img
+*.part
+__pycache__/
+/dist/

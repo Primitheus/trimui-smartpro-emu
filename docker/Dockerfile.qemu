@@ -1,0 +1,6 @@
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm qemu-system-gui qemu-system-modules-opengl ipxe-qemu && rm -rf /var/lib/apt/lists/*
+ENTRYPOINT ["qemu-system-aarch64"]
+
+# Host-side GL for virgl, also on WSLg software OpenGL.
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libglx-mesa0 libgles2 && rm -rf /var/lib/apt/lists/*
