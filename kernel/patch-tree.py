@@ -47,9 +47,16 @@ patch('drivers/mmc/host/sdhci-pci-core.c',
       'brick: stable mmc numbering')
 
 # 5. /proc/cpuinfo "hwserial" line like the TrimUI BSP kernel prints
-#    ("TG3040%02X%08X").  NextUI and spruceOS detect the Brick from it.
+#    ("TG5040%02X%08X").  Format confirmed in TG5040 MainUI.
 patch('arch/arm64/kernel/cpuinfo.c',
       'seq_printf(m, "CPU revision\\t: %d\\n\\n", MIDR_REVISION(midr));',
       'seq_printf(m, "CPU revision\\t: %d\\n", MIDR_REVISION(midr));\n'
-      '\t\tseq_printf(m, "hwserial\\t: TG3040%02X%08X\\n\\n", 0x01, 0x0B41C000); /* brick */',
-      'TG3040%02X%08X')
+      '\t\tseq_printf(m, "hwserial\\t: TG5040%02X%08X\\n\\n", 0x01, 0x05040000); /* brick */',
+      'TG5040%02X%08X')
+
+# 6. Linux 6.6.60 loses whole-row pwrite updates at the exact end of
+# a scanline. LVGL's framebuffer backend writes one scanline at a time.
+patch('drivers/gpu/drm/drm_fb_helper.c',
+      'off_t bit_end = (end % line_length) * 8;',
+      'off_t bit_end = ((end - 1) % line_length + 1) * 8;',
+      'off_t bit_end = ((end - 1) % line_length + 1) * 8;')

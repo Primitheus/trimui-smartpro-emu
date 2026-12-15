@@ -2,10 +2,10 @@
 # Build the guest "emulator additions" disk: EGL shim + Mesa, mounted at /brick-emu.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-docker build -q -t brick-emu-guest -f "$ROOT/docker/Dockerfile.guest" "$ROOT/docker" >/dev/null
+docker build -q -t smartpro-emu-guest -f "$ROOT/docker/Dockerfile.guest" "$ROOT/docker" >/dev/null
 STAGE="$ROOT/build/emu-root"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
-docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:/work:z" brick-emu-guest bash -ec '
+docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:/work:z" smartpro-emu-guest bash -ec '
 S=/work/build/emu-root; M=$S/mesa; mkdir -p $M/dri $S/bin
 A=/usr/lib/aarch64-linux-gnu; CC=aarch64-linux-gnu-gcc
 # --- EGL shim (becomes /usr/lib/libEGL.so.1 for the firmware)
@@ -35,13 +35,15 @@ for f in $M/*.so* $M/dri/swrast_dri.so; do patchelf --force-rpath --set-rpath /b
 mkdir -p $S/glvnd && echo "{\"file_format_version\":\"1.0.0\",\"ICD\":{\"library_path\":\"/brick-emu/mesa/libEGL_mesa.so.0\"}}" > $S/glvnd/50_mesa.json
 # --- small test program
 $CC -O2 -o $S/bin/gltest /work/guest/tools/gltest.c -I/usr/include/SDL2 -D_REENTRANT -lSDL2 -lGLESv2 -lm
+$CC -O2 -Wall -o $S/bin/smartpro-uart /work/guest/tools/smartpro-uart.c
 $CC -O2 -o $S/bin/evtest /work/guest/tools/evtest.c
 $CC -O2 -o $S/bin/setsid /work/guest/tools/setsid.c
 $CC -O2 -Wall -o $S/bin/brick-netns /work/guest/tools/brick-netns.c
 $CC -O2 -Wall -o $S/bin/brick-agent /work/guest/tools/brick-agent.c
 ls $M | wc -l; du -sh $S
 '
-cp -r "$ROOT/guest/files/." "$STAGE/" 2>/dev/null || true
+cp -r "$ROOT/guest/files/." "$STAGE/"
+chmod +x "$STAGE/init" "$STAGE/bin/"*
 mkdir -p "$ROOT/out"
 rm -f "$ROOT/out/brick-emu.img"
 mke2fs -q -t ext4 -L brick-emu -E root_owner=0:0 -d "$STAGE" "$ROOT/out/brick-emu.img" 400M

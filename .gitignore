@@ -1,4 +1,4 @@
-# downloaded / generated - recreated by ./brick setup, fetch, sd
+# downloaded / generated - recreated by ./smartpro setup, fetch, sd
 /firmware/
 /cfw/
 /out/
@@ -8,3 +8,4 @@
 *.part
 __pycache__/
 /dist/
+.claude/

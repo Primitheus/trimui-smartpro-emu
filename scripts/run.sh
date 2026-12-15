@@ -1,31 +1,30 @@
 #!/bin/bash
-# Boot the emulated TrimUI Brick.
+# Boot the emulated TrimUI Smart Pro.
 # Usage: run.sh [SDCARD.img] [options]
 #   --gpu virgl     use host GPU acceleration (virtio-gpu-gl + virgl)
-#   --display D     skin | gtk | sdl | vnc (default: skin - Brick-shaped window with
-#                   clickable buttons - if a desktop is available, else vnc)
-#   --color C       skin colour: black | grey | white
+#   --display D     gtk | sdl | vnc
+#   --no-sd         boot with an empty SD slot
 #   --headless      no window (serial console only); use with --monitor
 #   --monitor PATH  QEMU monitor on a unix socket (screendump, sendkey...)
 #   --scale N       window scale factor (default: fit)
 #   --log FILE      write the serial console to FILE instead of the terminal
 #   --serial-sock P serial console on unix socket P (with --log as transcript)
-#   --shell-sock P  root shell channel on unix socket P (see ./brick shell)
+#   --shell-sock P  root shell channel on unix socket P (see ./smartpro shell)
 #   --agent-sock P  command channel for host tools (manager) on unix socket P
 #   --emmc IMG      internal storage image (default out/emmc.img)
 #   --no-net        no network
-#   --wifi-ssid S   simulated Wi-Fi network name (default BrickNet)
-#   --wifi-pass P   its WPA2 password, 8-63 chars (default brick1234; "" = open network)
-#   --no-wifi       the simulated access point is off (the Brick finds no network)
+#   --wifi-ssid S   simulated Wi-Fi network name (default SmartProNet)
+#   --wifi-pass P   its WPA2 password, 8-63 chars (default smartpro1234; "" = open network)
+#   --no-wifi       the simulated access point is off (the guest finds no network)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # user data (images, sockets) and the read-only emulator assets (kernel,
 # additions disk) - separate in an installed package, both in out/ in a source tree
-OUT="${BRICK_DATA:-$ROOT}/out"
-ASSETS="${BRICK_ASSETS:-$OUT}"
-PY="${BRICK_PYTHON:-python3}"
-SD=""; GPU=soft; DISPLAY_MODE=""; EMMC=""; HEADLESS=0; MONITOR=""; LOG=""; NET=1; SCALE=""; SERSOCK=""; SHELLSOCK="$OUT/run/shell.sock"; AGENTSOCK="$OUT/run/agent.sock"; COLOR=${BRICK_SKIN_COLOR:-black}
-WIFI=1; WIFI_SSID=${BRICK_WIFI_SSID:-BrickNet}; WIFI_PASS=${BRICK_WIFI_PASS-brick1234}
+OUT="${SMARTPRO_DATA:-$ROOT}/out"
+ASSETS="${SMARTPRO_ASSETS:-$ROOT/out}"
+PY="${SMARTPRO_PYTHON:-python3}"
+NO_SD=0; SD=""; GPU=soft; DISPLAY_MODE=""; EMMC=""; HEADLESS=0; MONITOR=""; LOG=""; NET=1; SCALE=""; SERSOCK=""; SHELLSOCK="$OUT/run/shell.sock"; AGENTSOCK="$OUT/run/agent.sock"; COLOR=${SMARTPRO_SKIN_COLOR:-black}
+WIFI=1; WIFI_SSID=${SMARTPRO_WIFI_SSID:-SmartProNet}; WIFI_PASS=${SMARTPRO_WIFI_PASS-smartpro1234}
 while [ $# -gt 0 ]; do
   case "$1" in
     --gpu) GPU=$2; shift ;;
@@ -34,6 +33,7 @@ while [ $# -gt 0 ]; do
     --headless) HEADLESS=1 ;;
     --monitor) MONITOR=$2; shift ;;
     --log) LOG=$2; shift ;;
+    --no-sd) NO_SD=1 ;;
     --no-net) NET=0 ;;
     --serial-sock) SERSOCK=$2; shift ;;
     --shell-sock) SHELLSOCK=$2; shift ;;
@@ -49,17 +49,19 @@ while [ $# -gt 0 ]; do
   shift
 done
 SD=${SD:-$OUT/sdcard.img}
+if [ "$NO_SD" = 1 ]; then SD=""; fi
 EMMC=${EMMC:-$OUT/emmc.img}
 for f in "$ASSETS/Image" "$EMMC" "$ASSETS/brick-emu.img"; do
-  [ -f "$f" ] || { echo "missing $f - run ./brick setup first"; exit 1; }
+  [ -f "$f" ] || { echo "missing $f - run ./smartpro setup first"; exit 1; }
 done
 
-PARTS="bootloader@mmcblk0p1:env@mmcblk0p2:env-redund@mmcblk0p3:boot@mmcblk0p4:rootfs@mmcblk0p5:rootfs_data@mmcblk0p6:private@mmcblk0p7:recovery@mmcblk0p8:pstore@mmcblk0p9:UDISK@mmcblk0p10"
-CMDLINE="console=ttyAMA0 root=/dev/mmcblk0p5 rootwait init=/sbin/init rdinit=/rdinit loglevel=1 partitions=$PARTS cma=64M gpt=1"
-CMDLINE+=" ${BRICK_CMDLINE_EXTRA:-} snd_hda_intel.id=audiocodec gpio_mockup.gpio_mockup_ranges=0,384 video=Virtual-1:1024x768 brick.gpu=$GPU"
+storage=$("$PY" -I "$ROOT/tools/layout.py" disk "$EMMC")
+read -r root_device PARTS <<< "$storage"
+CMDLINE="console=ttyAMA0 root=$root_device rootwait init=/sbin/init rdinit=/rdinit loglevel=1 partitions=$PARTS cma=64M gpt=1"
+CMDLINE+=" ${SMARTPRO_CMDLINE_EXTRA:-} snd_hda_intel.id=audiocodec gpio_mockup.gpio_mockup_ranges=0,384 video=Virtual-1:1280x720 brick.gpu=$GPU"
 
 args=(
-  -name "TrimUI Brick"
+  -name "TrimUI Smart Pro"
   -M virt -cpu cortex-a53 -smp 4 -m 1024 -accel tcg,thread=multi,tb-size=512
   -kernel "$ASSETS/Image" -append "$CMDLINE"
   # eMMC (mmcblk0) and SD card slot (mmcblk1), real SD/MMC protocol over SDHCI
@@ -97,10 +99,10 @@ if [ "$GPU" = virgl ]; then
   # WSL: Mesa must use the d3d12 driver (GPU via /dev/dxg); otherwise it probes
   # /dev/dri, falls back to zink and GL in the QEMU window fails.
   if [ -e /dev/dxg ] && [ -z "${GALLIUM_DRIVER:-}" ]; then export GALLIUM_DRIVER=d3d12; fi
-  args+=(-device virtio-gpu-gl-pci,xres=1024,yres=768)
+  args+=(-device virtio-gpu-gl-pci,xres=1280,yres=720)
   DISP="gtk,gl=on"
 else
-  args+=(-device virtio-gpu-pci,xres=1024,yres=768)
+  args+=(-device virtio-gpu-pci,xres=1280,yres=720)
   DISP="gtk"
 fi
 # QEMU monitor: always on a socket (default out/run/mon.sock) - used by the
@@ -122,7 +124,6 @@ for p in range(int(sys.argv[1]), int(sys.argv[1]) + 100):
 }
 if [ -z "$DISPLAY_MODE" ]; then
   if [ $DESKTOP = 0 ]; then DISPLAY_MODE=vnc
-  elif "$PY" -I -c 'import gi, cairo; gi.require_version("Gtk", "3.0")' 2>/dev/null; then DISPLAY_MODE=skin
   # NVIDIA's proprietary driver: QEMU's GTK GL window stays black (Wayland) or
   # aborts (X11), while GPU rendering itself works -> render offscreen
   # (egl-headless) and show it through a local VNC viewer.
@@ -136,7 +137,7 @@ elif [ "$DISPLAY_MODE" = vnc ] || [ "$DISPLAY_MODE" = skin ]; then
   # QEMU renders offscreen (egl-headless on the host GPU for virgl) and serves
   # the screen over VNC on localhost; the skin window / a VNC viewer shows it.
   if [ "$GPU" = virgl ]; then args+=(-display egl-headless); else args+=(-display none); fi
-  VNC_PORT=${BRICK_VNC_PORT:-$(free_port 5900)}
+  VNC_PORT=${SMARTPRO_VNC_PORT:-$(free_port 5900)}
   args+=(-vnc 127.0.0.1:$((VNC_PORT - 5900)))
   if [ "$DISPLAY_MODE" = skin ]; then
     # closing the window quits QEMU through the monitor
@@ -160,13 +161,14 @@ else
 fi
 
 # audio: PulseAudio / PipeWire-pulse (desktop, WSLg) -> ALSA -> none
-if [ -n "${PULSE_SERVER:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ]; then AUD=pa
+if [ -n "${SMARTPRO_AUDIO:-}" ]; then AUD=$SMARTPRO_AUDIO
+elif [ -n "${PULSE_SERVER:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ]; then AUD=pa
 elif [ -e /dev/snd ]; then AUD=alsa; else AUD=none; fi
 args+=(-audiodev "$AUD,id=snd0" -device intel-hda -device hda-duplex,audiodev=snd0)
 
 if [ $NET = 1 ]; then
-  # forward guest ssh to the first free local port from 2222 (BRICK_SSH_PORT overrides)
-  SSH_PORT=${BRICK_SSH_PORT:-$(free_port 2222)}
+  # forward guest ssh to the first free local port from 2222 (SMARTPRO_SSH_PORT overrides)
+  SSH_PORT=${SMARTPRO_SSH_PORT:-$(free_port 2222)}
   if [ -n "$SSH_PORT" ]; then
     args+=(-netdev user,id=net0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22)
     echo "guest ssh forwarded to 127.0.0.1:$SSH_PORT" >&2
@@ -190,15 +192,15 @@ if [ -n "$SERSOCK" ]; then
 elif [ -n "$LOG" ]; then args+=(-serial file:"$LOG")
 else
   args+=(-serial mon:stdio)
-  echo "this terminal is the Brick's serial console; Ctrl-a x quits the emulator" >&2
+  echo "this terminal is the Smart Pro's serial console; Ctrl-a x quits the emulator" >&2
 fi
 args+=(-device virtconsole,chardev=con0,bus=vser.0,nr=0 -device virtconsole,chardev=shell0,bus=vser.0,nr=1
        -device virtconsole,chardev=agent0,bus=vser.0,nr=2)
 
-# QEMU: BRICK_QEMU=path overrides; otherwise the distro's QEMU if installed (built
+# QEMU: SMARTPRO_QEMU=path overrides; otherwise the distro's QEMU if installed (built
 # against the host's GTK/virglrenderer/GPU driver - required for virgl on NVIDIA),
-# else the bundled build in out/qemu. BRICK_QEMU=bundled forces the bundled one.
-QEMU=${BRICK_QEMU:-}
+# else the bundled build in out/qemu. SMARTPRO_QEMU=bundled forces the bundled one.
+QEMU=${SMARTPRO_QEMU:-}
 if [ -z "$QEMU" ] && SYSQ=$(command -v qemu-system-aarch64) &&
    { [ "$GPU" != virgl ] || "$SYSQ" -device help 2>/dev/null | grep -q '"virtio-gpu-gl-pci"'; }; then
   QEMU=$SYSQ
@@ -207,7 +209,7 @@ if [ -n "$QEMU" ] && [ "$QEMU" != bundled ]; then
   echo "using $("$QEMU" --version | head -1) ($QEMU)" >&2
   exec "$QEMU" "${args[@]}"
 fi
-[ -x "$OUT/qemu/bin/qemu-system-aarch64" ] || { echo "no QEMU: install your distro's qemu-system-aarch64 or run ./brick setup"; exit 1; }
+[ -x "$OUT/qemu/bin/qemu-system-aarch64" ] || { echo "no QEMU: install your distro's qemu-system-aarch64 or run ./smartpro setup"; exit 1; }
 [ "$GPU" = virgl ] && echo "note: bundled QEMU; if virgl fails (e.g. NVIDIA), install the distro's QEMU (see README)" >&2
 export LD_LIBRARY_PATH="$OUT/qemu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$OUT/qemu/bin/qemu-system-aarch64" "${args[@]}"

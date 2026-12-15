@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive terminal to the emulated Brick's root shell channel (hvc1).
+"""Interactive terminal to the emulated Smart Pro's root shell channel (hvc1).
    shell.py SOCK        (Ctrl-] to detach)"""
 import os, select, socket, sys, termios, tty
 s = socket.socket(socket.AF_UNIX)
@@ -7,7 +7,7 @@ try:
     s.connect(sys.argv[1])
 except OSError:
     sys.exit(f"cannot connect to {sys.argv[1]} - is the emulator running?")
-print("Connected to the Brick (root shell). Ctrl-] to detach.\r")
+print("Connected to the Smart Pro (root shell). Ctrl-] to detach.\r")
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
 try:

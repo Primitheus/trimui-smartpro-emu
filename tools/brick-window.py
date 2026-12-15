@@ -269,7 +269,7 @@ class VNC(threading.Thread):
 # ---------------------------------------------------------------- window
 class BrickWindow(Gtk.Window):
     def __init__(self, args):
-        super().__init__(title='TrimUI Brick')
+        super().__init__(title='TrimUI Smart Pro')
         self.args = args
         self.theme = THEMES[args.color]
         self.pressed = set()      # held by mouse / keyboard
@@ -796,7 +796,7 @@ def main():
     ap.add_argument('--vnc', default='127.0.0.1:5900', help='QEMU VNC server HOST:PORT')
     ap.add_argument('--monitor', help='QEMU monitor unix socket (closing the window quits QEMU)')
     ap.add_argument('--scale', type=float, help='window scale (default: fit the screen)')
-    ap.add_argument('--color', choices=sorted(THEMES), default=os.environ.get('BRICK_SKIN_COLOR', 'black'))
+    ap.add_argument('--color', choices=sorted(THEMES), default=os.environ.get('SMARTPRO_SKIN_COLOR', 'black'))
     args = ap.parse_args()
     win = BrickWindow(args)
     win.show_all()

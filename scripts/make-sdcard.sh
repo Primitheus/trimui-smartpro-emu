@@ -8,8 +8,8 @@
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"   # disk tools (not on a user PATH on Debian)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DATA="${BRICK_DATA:-$ROOT}"
-PY="${BRICK_PYTHON:-python3}"
+DATA="${SMARTPRO_DATA:-$ROOT}"
+PY="${SMARTPRO_PYTHON:-python3}"
 [ $# -ge 2 ] || { sed -n 2,7p "$0"; exit 1; }
 OUT=$(realpath -m "$1"); SIZE=$2; shift 2
 mkdir -p "$DATA/build"
@@ -57,7 +57,7 @@ if [ $NATIVE = 1 ]; then
 else
   # builder container; only the data tree is bind-mounted (:z relabels it on
   # SELinux hosts - never the destination folder), the image is moved after
-  docker run --rm --user "$(id -u):$(id -g)" -v "$DATA:/work:z" brick-emu-builder bash -ec "
+  docker run --rm --user "$(id -u):$(id -g)" -v "$DATA:/work:z" smartpro-emu-builder bash -ec "
     $(declare -f fill)
     fill /work/build/$(basename "$IMG") /work/build/$(basename "$STAGE")"
 fi

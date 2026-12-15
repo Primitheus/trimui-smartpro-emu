@@ -17,7 +17,7 @@ int main(int argc, char **argv)
 	}
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-	SDL_Window *w = SDL_CreateWindow("gltest", 0, 0, 1024, 768, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+	SDL_Window *w = SDL_CreateWindow("gltest", 0, 0, 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
 	if (!w) {
 		fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
 		return 1;
@@ -37,7 +37,7 @@ int main(int argc, char **argv)
 	while (SDL_GetTicks() - start < (Uint32)secs * 1000) {
 		float t = (SDL_GetTicks() - start) / 1000.0f;
 		for (int i = 0; i < 8; i++) {
-			glScissor(i * 128, 0, 128, 768);
+			glScissor(i * 160, 0, 160, 720);
 			glClearColor(0.5f + 0.5f * sinf(t + i), 0.5f + 0.5f * sinf(t * 1.3f + i * 2), 0.5f + 0.5f * sinf(t * 0.7f + i * 3), 1);
 			glClear(GL_COLOR_BUFFER_BIT);
 		}

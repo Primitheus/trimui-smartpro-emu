@@ -599,8 +599,8 @@ static EGLSurface create_window(EGLDisplay dpy, EGLConfig config, void *native, 
 		nwin.h = nw->height;
 	}
 	if (!nwin.w || !nwin.h) {
-		nwin.w = 1024;
-		nwin.h = 768;
+		nwin.w = 1280;
+		nwin.h = 720;
 	}
 
 	if (backend == BACKEND_GBM) {

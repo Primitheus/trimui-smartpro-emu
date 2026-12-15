@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
-"""Download the stock firmware or a custom firmware from GitHub releases
-(no curl / 7z needed; progress on stderr).
-
-  fetch.py firmware [TAG] DATA_DIR    stock firmware -> DATA_DIR/firmware/{download,stock,unpacked}
-  fetch.py cfw nextui|spruce DATA_DIR CFW release asset -> DATA_DIR/cfw/   (prints the path)
+"""Download or import the pinned Smart Pro firmware.
+Usage: fetch.py firmware [v1.1.1|FILE] DATA_DIR
 """
-import json, os, re, ssl, subprocess, sys, urllib.request, zipfile
+import hashlib, shutil, tempfile
+from pathlib import Path
+import json, os, ssl, subprocess, sys, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UA = {'User-Agent': 'trimui-brick-emu', 'Accept': 'application/vnd.github+json'}
-FW_REPO, FW_TAG = 'trimui/firmware_brick', 'v1.1.1-20251126'
-CFW = {'nextui': ('LoveRetro/NextUI', r'NextUI-[0-9-]*-base\.zip$'),
-       'spruce': ('spruceUI/spruceOS', r'spruceV[0-9.]*\.7z$')}
+UA = {'User-Agent': 'trimui-smartpro-emu', 'Accept': 'application/vnd.github+json'}
+FW_REPO, FW_TAG = 'trimui/firmware_smartpro', 'v1.1.1'
 
 
 def _ssl_context():
@@ -65,49 +62,68 @@ def download(url, dest):
     return dest
 
 
-def asset(rel, pattern):
-    for a in rel.get('assets', []):
-        if re.search(pattern, a['name']):
-            return a
-    raise SystemExit(f'no release asset matching {pattern} in {rel.get("tag_name")}')
+ZIP_NAME = 'trimui_tg5040_20251128_v1.1.1.zip'
+ZIP_HASH = '43950ed504b83cca2f553168bf8dfcc17e6d689c02dc621f0f0f26954d182d18'
+IMAGE_HASH = 'b2c8d1eb3d42aca027babbf9aa038fdcfc60ef4430b529b6e26ccf1280541ebd'
+
+
+def verify(path, expected):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024**2), b''):
+            digest.update(block)
+    if digest.hexdigest() != expected:
+        sys.exit(f'{path}: SHA-256 mismatch for TG5040 {FW_TAG}, got {digest.hexdigest()}')
 
 
 def firmware(tag, data):
-    rel = release(FW_REPO, tag)
-    a = next((a for a in rel['assets'] if 'firmware' in a['name'] and a['name'].endswith('.zip')
-              and 'sd_recovery' not in a['name']), None)
-    if not a:
-        raise SystemExit(f'no firmware zip in {FW_REPO} {tag}')
-    dl = os.path.join(data, 'firmware', 'download')
-    os.makedirs(dl, exist_ok=True)
-    z = download(a['browser_download_url'], os.path.join(dl, a['name']))
-    stock = os.path.join(data, 'firmware', 'stock')
-    os.makedirs(stock, exist_ok=True)
-    print('unpacking the firmware…', file=sys.stderr)
-    with zipfile.ZipFile(z) as zf:
-        names = [n for n in zf.namelist() if n.endswith('.awimg')]
-        if not names:
-            raise SystemExit('the firmware zip contains no .awimg image')
-        img = zf.extract(names[0], stock)
-    subprocess.run([sys.executable, '-I', os.path.join(HERE, 'awimg_unpack.py'), img,
-                    os.path.join(data, 'firmware', 'unpacked')], check=True, stdout=subprocess.DEVNULL)
-    os.remove(img)   # the unpacked partitions are what is needed
-    print(f'stock firmware {tag} unpacked', file=sys.stderr)
-
-
-def cfw(name, data):
-    repo, pat = CFW[name]
-    a = asset(release(repo), pat)
-    d = os.path.join(data, 'cfw')
-    os.makedirs(d, exist_ok=True)
-    print(download(a['browser_download_url'], os.path.join(d, a['name'])))
+    base = Path(data).resolve() / 'firmware'
+    base.mkdir(parents=True, exist_ok=True)
+    if tag == FW_TAG:
+        source = base / 'download' / ZIP_NAME
+        if not source.exists():
+            assets = [a for a in release(FW_REPO, tag)['assets'] if a['name'] == ZIP_NAME]
+            if len(assets) != 1:
+                sys.exit(f'Expected exactly one {ZIP_NAME} in {FW_REPO} {tag}')
+            source.parent.mkdir(exist_ok=True)
+            download(assets[0]['browser_download_url'], str(source))
+    else:
+        source = Path(tag).resolve()
+        if not source.is_file():
+            sys.exit(f'Expected {FW_TAG} or a local TG5040 ZIP or AWIMG')
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        stage = Path(tmp) / 'unpacked'
+        image = source
+        if source.suffix.lower() == '.zip':
+            verify(source, ZIP_HASH)
+            with zipfile.ZipFile(source) as zf:
+                names = [n for n in zf.namelist() if n.lower().endswith('.awimg')]
+                if len(names) != 1 or Path(names[0]).name != 'trimui_tg5040.awimg':
+                    sys.exit('Expected a single trimui_tg5040.awimg')
+                image = Path(tmp) / 'trimui_tg5040.awimg'
+                with zf.open(names[0]) as src, image.open('wb') as dst:
+                    shutil.copyfileobj(src, dst)
+        verify(image, IMAGE_HASH)
+        subprocess.run([sys.executable, '-I', os.path.join(HERE, 'awimg_unpack.py'),
+                        image, stage], check=True)
+        subprocess.run([sys.executable, '-I', os.path.join(HERE, 'layout.py'),
+                        'firmware', stage], check=True)
+        dest = base / 'unpacked'
+        previous = Path(tmp) / 'previous'
+        if dest.exists():
+            dest.rename(previous)
+        try:
+            stage.rename(dest)
+        except OSError:
+            if previous.exists():
+                previous.rename(dest)
+            raise
+    print(f'TG5040 {FW_TAG} ready in {dest}')
 
 
 if __name__ == '__main__':
     args = sys.argv[1:]
     if len(args) in (2, 3) and args[0] == 'firmware':
         firmware(args[1] if len(args) == 3 else FW_TAG, args[-1])
-    elif len(args) == 3 and args[0] == 'cfw' and args[1] in CFW:
-        cfw(args[1], args[2])
     else:
         sys.exit(__doc__)

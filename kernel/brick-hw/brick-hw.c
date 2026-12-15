@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * brick-hw: TrimUI Brick (TG3040, Allwinner A133P) hardware personality for
- * a QEMU "virt" guest.  It makes the unmodified stock firmware userspace (and
- * custom firmwares that reuse it, such as NextUI) believe it runs on a Brick:
- *
- *  - Fake Allwinner PIO register pages.  /dev/mem mmaps of the PIO block
- *    (0x0300B000) and R_PIO block (0x07022000) are redirected to RAM pages
- *    whose "data" registers reflect host keyboard / gamepad state.  The stock
- *    trimui_inputd reads buttons exactly this way and builds the
- *    "TRIMUI Player1" uinput gamepad from it.
- *  - Host input translation: every other key-capable input device (the QEMU
- *    virtio keyboard, passthrough gamepads) is grabbed and translated to PIO
- *    bits, so applications only ever see Brick-shaped input devices.
+ * brick-hw: TrimUI Smart Pro (TG5040, Allwinner A133P) hardware personality for
+ * a QEMU virt guest. Host input is translated to two UART reports for
+ * the stock trimui_inputd via the smartpro-uart guest helper. Keep the
+ * fake PIO pages available to other vendor utilities.
  *  - "axp2202-pek" power key input device (KEY_POWER).
  *  - axp2202-battery / axp2202-usb / AC power supplies.
  *  - /sys/class/{led_anim,motor,speaker} attribute stubs.
@@ -23,6 +15,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/math64.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/mm.h>
@@ -63,64 +56,31 @@ static struct fake_region regions[] = {
 	{ .phys = R_PIO_BASE },
 };
 
-static DEFINE_SPINLOCK(pio_lock);
-
-/* pin numbering as used by sunxi userspace: bank * 32 + pin */
-#define PIN(bank, n) (((bank) - 'A') * 32 + (n))
-
+/* Low byte is ttyS4 (left), high byte is ttyS3 (right). */
 enum brick_btn {
-	BB_B, BB_Y, BB_SELECT, BB_START, BB_UP, BB_DOWN, BB_LEFT, BB_RIGHT,
-	BB_A, BB_X, BB_L, BB_R, BB_L2, BB_R2, BB_MENU, BB_F1, BB_F2,
-	BB_VOLUP, BB_VOLDOWN, BB_POWER, BB_COUNT
+	BB_L = 0, BB_L2, BB_UP, BB_LEFT, BB_RIGHT, BB_DOWN, BB_MENU = 7,
+	BB_R = 8, BB_R2, BB_X, BB_Y, BB_A, BB_B, BB_SELECT, BB_START,
+	BB_POWER
 };
 
-/* Button -> GPIO pin, recovered from the stock trimui_inputd key table. */
-static const int btn_pin[BB_COUNT] = {
-	[BB_B]       = PIN('D', 13),
-	[BB_Y]       = PIN('D', 19),
-	[BB_SELECT]  = PIN('H', 15),
-	[BB_START]   = PIN('H', 16),
-	[BB_UP]      = PIN('D', 17),
-	[BB_DOWN]    = PIN('D', 14),
-	[BB_LEFT]    = PIN('D', 15),
-	[BB_RIGHT]   = PIN('D', 16),
-	[BB_A]       = PIN('D', 12),
-	[BB_X]       = PIN('D', 18),
-	[BB_L]       = PIN('B', 4),
-	[BB_R]       = PIN('H', 17),
-	[BB_L2]      = PIN('B', 2),
-	[BB_R2]      = PIN('B', 5),
-	[BB_MENU]    = PIN('H', 14),
-	[BB_F1]      = PIN('H', 12),
-	[BB_F2]      = PIN('H', 13),
-	[BB_VOLUP]   = PIN('D', 21),
-	[BB_VOLDOWN] = PIN('D', 20),
-	[BB_POWER]   = -1,		/* PMIC key, not a GPIO */
-};
+static DEFINE_SPINLOCK(pad_lock);
+static unsigned int buttons;
+static int axes[4] = { 2150, 2150, 2150, 2150 };
 
-static u32 *pio_dat_reg(int pin)
+static int pad_get(char *buf, const struct kernel_param *kp)
 {
-	int bank = pin / 32;
-
-	if (bank == 11)	/* PL lives in R_PIO */
-		return regions[1].virt + PIO_DAT_OFF;
-	return regions[0].virt + bank * PIO_BANK_SIZE + PIO_DAT_OFF;
-}
-
-static void pio_set_pressed(int pin, bool pressed)
-{
-	u32 *reg = pio_dat_reg(pin);
-	u32 bit = BIT(pin % 32);
 	unsigned long flags;
+	int len;
 
-	/* Buttons are active low (pulled up). */
-	spin_lock_irqsave(&pio_lock, flags);
-	if (pressed)
-		WRITE_ONCE(*reg, READ_ONCE(*reg) & ~bit);
-	else
-		WRITE_ONCE(*reg, READ_ONCE(*reg) | bit);
-	spin_unlock_irqrestore(&pio_lock, flags);
+	spin_lock_irqsave(&pad_lock, flags);
+	len = sysfs_emit(buf, "%u %d %d %d %d\n",
+			 buttons, axes[0], axes[1], axes[2], axes[3]);
+	spin_unlock_irqrestore(&pad_lock, flags);
+	return len;
 }
+
+static const struct kernel_param_ops pad_ops = { .get = pad_get };
+module_param_cb(pad, &pad_ops, NULL, 0444);
 
 int brick_devmem_mmap(struct vm_area_struct *vma)
 {
@@ -185,9 +145,6 @@ static const struct keymap_ent keymap[] = {
 	{ KEY_ENTER, BB_START }, { KEY_KPENTER, BB_START },
 	{ KEY_RIGHTSHIFT, BB_SELECT }, { KEY_BACKSPACE, BB_SELECT },
 	{ KEY_ESC, BB_MENU }, { KEY_M, BB_MENU },
-	{ KEY_1, BB_F1 }, { KEY_2, BB_F2 },
-	{ KEY_EQUAL, BB_VOLUP }, { KEY_KPPLUS, BB_VOLUP },
-	{ KEY_MINUS, BB_VOLDOWN }, { KEY_KPMINUS, BB_VOLDOWN },
 	{ KEY_P, BB_POWER }, { KEY_END, BB_POWER },
 	{ KEY_POWER, BB_POWER },	/* QEMU system_powerdown (gpio-keys) */
 	/* gamepad */
@@ -197,7 +154,6 @@ static const struct keymap_ent keymap[] = {
 	{ BTN_NORTH, BB_X }, { BTN_WEST, BB_Y },
 	{ BTN_TL, BB_L }, { BTN_TR, BB_R }, { BTN_TL2, BB_L2 }, { BTN_TR2, BB_R2 },
 	{ BTN_SELECT, BB_SELECT }, { BTN_START, BB_START }, { BTN_MODE, BB_MENU },
-	{ BTN_THUMBL, BB_F1 }, { BTN_THUMBR, BB_F2 },
 };
 
 /* emulated sleep (see brick_sleep_store) */
@@ -209,8 +165,9 @@ static bool swallow_release;	/* hide the waking press from userspace */
 
 static void brick_button(int btn, bool pressed)
 {
+	unsigned long flags;
+
 	if (btn == BB_POWER) {
-		unsigned long flags;
 		bool hide = false;
 
 		spin_lock_irqsave(&sleep_lock, flags);
@@ -232,27 +189,48 @@ static void brick_button(int btn, bool pressed)
 		input_sync(pek_dev);
 		return;
 	}
-	pio_set_pressed(btn_pin[btn], pressed);
+	spin_lock_irqsave(&pad_lock, flags);
+	if (pressed)
+		buttons |= BIT(btn);
+	else
+		buttons &= ~BIT(btn);
+	spin_unlock_irqrestore(&pad_lock, flags);
 }
 
-static void brick_hat(int axis, int value)
+static void smartpro_axis(struct input_dev *dev, unsigned int code, int value)
 {
-	/* Gamepad hats and analog d-pads. */
-	if (axis == ABS_HAT0X || axis == ABS_X) {
-		int thr = axis == ABS_X ? 16384 : 0;
+	unsigned long flags;
+	int index, lo, hi, delta;
+	s64 span, position;
 
-		if (axis == ABS_X && value >= 0 && value <= 255)	/* 8-bit pads */
-			value = (value - 128) * 256;
-		brick_button(BB_LEFT, value < -thr);
-		brick_button(BB_RIGHT, value > thr);
-	} else if (axis == ABS_HAT0Y || axis == ABS_Y) {
-		int thr = axis == ABS_Y ? 16384 : 0;
-
-		if (axis == ABS_Y && value >= 0 && value <= 255)
-			value = (value - 128) * 256;
-		brick_button(BB_UP, value < -thr);
-		brick_button(BB_DOWN, value > thr);
+	switch (code) {
+	case ABS_HAT0X:
+		brick_button(BB_LEFT, value < 0);
+		brick_button(BB_RIGHT, value > 0);
+		return;
+	case ABS_HAT0Y:
+		brick_button(BB_UP, value < 0);
+		brick_button(BB_DOWN, value > 0);
+		return;
+	case ABS_X: index = 0; break;
+	case ABS_Y: index = 1; break;
+	case ABS_RX: index = 2; break;
+	case ABS_RY: index = 3; break;
+	default: return;
 	}
+	if (!test_bit(BTN_GAMEPAD, dev->keybit) && !test_bit(BTN_JOYSTICK, dev->keybit))
+		return;
+	lo = input_abs_get_min(dev, code);
+	hi = input_abs_get_max(dev, code);
+	span = (s64)hi - lo;
+	if (span <= 0)
+		return;
+	/* Invert against stock ADC calibration. Stay inside clipping limits. */
+	position = (s64)lo + hi - 2LL * clamp(value, lo, hi);
+	delta = div64_s64(position * (position > 0 ? 740 : 1090), span);
+	spin_lock_irqsave(&pad_lock, flags);
+	axes[index] = 2150 + delta;
+	spin_unlock_irqrestore(&pad_lock, flags);
 }
 
 static void brick_input_event(struct input_handle *handle, unsigned int type,
@@ -261,7 +239,7 @@ static void brick_input_event(struct input_handle *handle, unsigned int type,
 	int i;
 
 	if (type == EV_ABS) {
-		brick_hat(code, value);
+		smartpro_axis(handle->dev, code, value);
 		return;
 	}
 	if (type != EV_KEY || value == 2)	/* ignore autorepeat */
@@ -323,6 +301,14 @@ err_free:
 
 static void brick_input_disconnect(struct input_handle *handle)
 {
+	unsigned long flags;
+	int i;
+
+	spin_lock_irqsave(&pad_lock, flags);
+	buttons = 0;
+	for (i = 0; i < ARRAY_SIZE(axes); i++)
+		axes[i] = 2150;
+	spin_unlock_irqrestore(&pad_lock, flags);
 	input_release_device(handle);
 	input_close_device(handle);
 	input_unregister_handle(handle);
@@ -550,9 +536,9 @@ static long disp_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 
 	switch (cmd) {
 	case DISP_GET_SCN_WIDTH:
-		return 1024;
+		return 1280;
 	case DISP_GET_SCN_HEIGHT:
-		return 768;
+		return 720;
 	case DISP_GET_OUTPUT_TYPE:
 		return 1;	/* LCD */
 	case DISP_LCD_SET_BRIGHTNESS:
@@ -654,10 +640,10 @@ static int __init brick_hw_init(void)
 	err = brick_sleep_init();
 	if (err)
 		pr_warn("brick-hw: emulated sleep failed: %d\n", err);
-	pr_info("brick-hw: TrimUI Brick hardware personality ready\n");
+	pr_info("brick-hw: TrimUI Smart Pro hardware personality ready\n");
 	return 0;
 }
 late_initcall(brick_hw_init);
 
-MODULE_DESCRIPTION("TrimUI Brick hardware personality for QEMU");
+MODULE_DESCRIPTION("TrimUI Smart Pro hardware personality for QEMU");
 MODULE_LICENSE("GPL");
